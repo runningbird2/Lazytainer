@@ -1,0 +1,95 @@
+*** Begin Patch
+*** Update File: src/lazytainer.go
+@@
+-import (
+-        "context"
+-        "io"
+-        "log"
+-        "os"
+-        "strconv"
+-        "strings"
+-
+-        "github.com/docker/docker/api/types/container"
+-        "github.com/docker/docker/client"
+-    )
++import (
++        "context"
++        "io"
++        "log"
++        "os"
++        "strconv"
++        "strings"
++
++        "github.com/docker/docker/api/types/container"
++        "github.com/docker/docker/client"
++        // Added for command-line flag parsing.  These flags allow an operator to
++        // stop or start a group on demand via `docker exec`.  Without these
++        // flags, lazytainer only runs its background watcher loops.
++        "flag"
++    )
+@@
+-        // if the IPV4_DISABLED flag isn't set to true, leave ipv4 enabled
++        // if the IPV4_DISABLED flag isn't set to true, leave ipv4 enabled
+@@
+-        // configure groups. eventually it might be nice to have file based 
+-        // config as well.
+-        groups := configureFromLabels()
+-        for _, v := range groups {
+-                go v.MainLoop()
+-        }
+-
+-        // a caseless select functions as an infinite sleep. Using that here 
+-        // since the group loops are all that really matters from here on
+-        select {}
++        // ---------------------------------------------------------------------
++        // CLI flags for controlling groups
++        //
++        // Lazytainer can be invoked with command line flags to stop or start a
++        // group on demand.  This is useful when external scripts need to
++        // instruct lazytainer to put a group to sleep or wake it up, rather
++        // than calling `docker stop` directly.  Multiple groups can be
++        // specified by comma separating their names.
++        stopGroupFlag := flag.String("stop-group", "", "Comma-separated list of group names to stop and exit")
++        startGroupFlag := flag.String("start-group", "", "Comma-separated list of group names to start and exit")
++        flag.Parse()
++
++        // Build the group configuration from labels once.  This call also
++        // initializes the docker client and finds the lazytainer container.
++        groups := configureFromLabels()
++
++        // If any control flags are set, perform the requested action(s) and exit.
++        if *stopGroupFlag != "" || *startGroupFlag != "" {
++                if *stopGroupFlag != "" {
++                        for _, name := range strings.Split(*stopGroupFlag, ",") {
++                                name = strings.TrimSpace(name)
++                                if group, ok := groups[name]; ok {
++                                        group.stopContainers()
++                                } else {
++                                        infoLogger.Println("group", name, "not found")
++                                }
++                        }
++                }
++                if *startGroupFlag != "" {
++                        for _, name := range strings.Split(*startGroupFlag, ",") {
++                                name = strings.TrimSpace(name)
++                                if group, ok := groups[name]; ok {
++                                        group.startContainers()
++                                } else {
++                                        infoLogger.Println("group", name, "not found")
++                                }
++                        }
++                }
++                return
++        }
++
++        // No control flags given: run in normal mode.  Launch a goroutine per
++        // group that monitors network activity and stops/starts containers as
++        // needed.
++        for _, v := range groups {
++                go v.MainLoop()
++        }
++
++        // a caseless select functions as an infinite sleep. Using that here 
++        // since the group loops are all that really matters from here on
++        select {}
+*** End Patch
